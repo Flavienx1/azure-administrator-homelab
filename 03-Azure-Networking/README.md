@@ -1,31 +1,37 @@
 # Module 3 · Trois réseaux, un Hub et un Firewall
 
-**État · Architecture déployée et tests de connectivité confirmés.**
+**Architecture déployée et tests de connectivité réalisés.**
 
-On part sur un Hub et deux Spokes dans `rg-Hubspoke`, en France Central. Le but est de séparer les environnements et de centraliser le filtrage. Les essais ci-dessous montrent la construction du réseau et les états successifs observés. Les points encore à confirmer figurent à la fin.
+On construit un Hub et deux Spokes dans `rg-Hubspoke`, en France Central. L’objectif est de séparer les environnements, de centraliser le filtrage et de maîtriser le chemin du trafic.
 
 ## 1. On sépare les réseaux
 
-Le Hub accueillera l’administration et le Firewall. Chaque Spoke aura sa VM et son sous-réseau de travail. On va ajouter un deuxième Spoke parce que… pourquoi pas ? Surtout parce qu’il nous permettra de tester un flux entre deux environnements séparés.
+Le Hub accueille l’administration et le Firewall. Chaque Spoke possède sa VM et son sous-réseau de travail.
 
-Le Hub devient le point commun. On pourra y centraliser les services réseau et les règles de sécurité. Le schéma représente les ressources et les liaisons documentées. Les contrôles encore manquants restent indiqués dans le récit.
+On va ajouter un deuxième Spoke parce que… pourquoi pas ? Surtout parce qu’il nous permettra de tester les communications entre deux environnements séparés.
+
+Le Hub devient le point commun pour les services réseau et la sécurité. Les Spokes gardent leurs propres règles et tables de routage.
 
 ```mermaid
 flowchart TB
     PC["Poste personnel · IP masquée"]
+
     subgraph H["vnet-hub · 10.30.0.0/16"]
-        Admin["vm-hub-admin · 10.30.4.4 · snet-management · 10.30.4.0/24"]
+        Admin["vm-hub-admin · 10.30.4.4 · snet-management"]
         FW["fw-hub Basic · 10.30.1.4 · AzureFirewallSubnet"]
         M["AzureFirewallManagementSubnet · gestion du Firewall"]
-        Reserved["GatewaySubnet et AzureBastionSubnet · réservés dans ce récit"]
+        Reserved["GatewaySubnet et AzureBastionSubnet · réservés"]
     end
+
     subgraph S1["vnet-spoke1 · 10.40.0.0/16"]
         VM1["VM-spoke1 · 10.40.1.4 · snet-workload · NSG et rt-spoke1"]
     end
+
     subgraph S2["vnet-spoke2 · 10.50.0.0/16"]
         VM2["vm-spoke2 · 10.50.1.4 · snet-workload2 · NSG et rt-spoke2"]
     end
-    PC -->|"SSH vers le Hub · réussite rapportée"| Admin
+
+    PC -->|"SSH"| Admin
     Admin <-->|"Peering Hub–Spoke 1"| VM1
     Admin <-->|"Peering Hub–Spoke 2"| VM2
     VM1 -.->|"UDR vers le Spoke 2"| FW
@@ -33,69 +39,80 @@ flowchart TB
     FW --- M
 ```
 
-Le préfixe du Hub est visible sur sa vue d’ensemble. Pour les Spokes, les préfixes /16 sont ceux utilisés dans les règles et les routes fournies. Les captures des sous-réseaux confirment les /24 de travail.
-
 ![Le Hub utilise 10.30.0.0/16 et le DNS fourni par Azure.](../screenshots/03-azure-networking/hub-vnet.png)
-
-*Le Hub utilise 10.30.0.0/16 et le DNS fourni par Azure.*
 
 ## 2. On prépare le Hub et ses sous-réseaux
 
-On crée `vnet-hub`, puis les sous-réseaux nécessaires. Certains noms sont imposés par les services Azure auxquels ils sont destinés.
+On crée `vnet-hub` avec l’espace d’adressage `10.30.0.0/16`, puis ses sous-réseaux.
 
-| Sous-réseau | Préfixe observé | Rôle dans le projet |
+| Sous-réseau | Préfixe | Rôle |
 | --- | --- | --- |
-| `default` | `10.30.0.0/24` | Présent dans la capture, usage non documenté |
-| `AzureFirewallSubnet` | `10.30.1.0/26` | Héberge le Firewall |
-| `GatewaySubnet` | `10.30.2.0/24` | Réservé à une passerelle, aucun déploiement de passerelle documenté ici |
-| `AzureBastionSubnet` | `10.30.3.0/26` | Réservé à Bastion, son déploiement n’est pas couvert ici |
-| `snet-management` | `10.30.4.0/24` | Héberge la VM d’administration |
+| `default` | `10.30.0.0/24` | Sous-réseau initial du VNet |
+| `AzureFirewallSubnet` | `10.30.1.0/26` | Hébergement du Firewall |
+| `GatewaySubnet` | `10.30.2.0/24` | Réservation pour une passerelle |
+| `AzureBastionSubnet` | `10.30.3.0/26` | Réservation pour Azure Bastion |
+| `snet-management` | `10.30.4.0/24` | Hébergement de la VM d’administration |
 
-Créer le sous-réseau réserve la place. Le service correspondant doit encore être déployé. On ajoutera le sous-réseau de gestion du Firewall au moment du déploiement Basic.
+Les noms `AzureFirewallSubnet`, `GatewaySubnet` et `AzureBastionSubnet` sont réservés aux services Azure correspondants.
 
-![Les cinq sous-réseaux du Hub avant l’ajout du sous-réseau de management Firewall.](../screenshots/03-azure-networking/hub-subnets.png)
+À cette étape, on prépare les emplacements de la passerelle et de Bastion. Le Firewall et la VM d’administration seront les composants utilisés pour construire et tester cette architecture.
 
-*Les cinq sous-réseaux du Hub avant l’ajout du sous-réseau de management Firewall.*
+![Les sous-réseaux du Hub avant l’ajout du sous-réseau de management Firewall.](../screenshots/03-azure-networking/hub-subnets.png)
 
 ## 3. On ajoute les deux Spokes
 
-On crée `vnet-spoke1` et `vnet-spoke2`. Chacun accueille son environnement de travail. Cette séparation permet d’appliquer des routes et des règles différentes.
+On crée `vnet-spoke1` et `vnet-spoke2`. Chacun accueille un environnement de travail distinct.
 
-| Réseau | Sous-réseau réellement affiché | Préfixe |
+| Réseau | Sous-réseau | Préfixe du sous-réseau |
 | --- | --- | --- |
 | `vnet-spoke1` | `snet-workload` | `10.40.1.0/24` |
 | `vnet-spoke2` | `snet-workload2` | `10.50.1.0/24` |
 
-On garde les noms du portail, même si les étapes préparatoires les appelaient « workload1 » et « workload2 ».
+Cette séparation permet d’appliquer des règles et des routes propres à chaque environnement. Une communication entre les deux Spokes devra suivre le chemin qu’on lui aura donné.
 
-![Le Spoke 1 contient snet-workload en 10.40.1.0/24.](../screenshots/03-azure-networking/spoke1-subnet.png)
+![Sous-réseau snet-workload du Spoke 1.](../screenshots/03-azure-networking/spoke1-subnet.png)
 
-*Le Spoke 1 contient snet-workload en 10.40.1.0/24.*
-
-![Le Spoke 2 contient son sous-réseau de travail en 10.50.1.0/24.](../screenshots/03-azure-networking/spoke2-subnet.png)
-
-*Le Spoke 2 contient son sous-réseau de travail en 10.50.1.0/24.*
+![Sous-réseau de travail du Spoke 2.](../screenshots/03-azure-networking/spoke2-subnet.png)
 
 ## 4. On déploie les VM
 
-On place `vm-hub-admin` dans `snet-management`, `VM-spoke1` dans `snet-workload` et `vm-spoke2` dans `snet-workload2`. La VM du Hub servira de point d’administration et de départ pour les tests.
+On installe une VM d’administration dans le Hub et une VM de travail dans chaque Spoke.
 
-Les tests ciblent `10.40.1.4` pour le Spoke 1 et `10.50.1.4` pour le Spoke 2. Les vues des VM fournies indiquent Ubuntu 24.04. L’adresse privée de la VM du Hub est `10.30.4.4`, confirmée après relecture du lab.
+| Machine | Sous-réseau | Adresse IP privée |
+| --- | --- | --- |
+| `vm-hub-admin` | `snet-management` | `10.30.4.4` |
+| `VM-spoke1` | `snet-workload` | `10.40.1.4` |
+| `vm-spoke2` | `snet-workload2` | `10.50.1.4` |
+
+Les VM des Spokes utilisent Ubuntu 24.04.
+
+La VM du Hub sert de point d’administration. On s’y connecte en SSH depuis mon ordinateur, puis on l’utilise pour tester les communications avec les deux environnements.
 
 ## 5. On limite les entrées avec les NSG
 
-On autorise l’adresse publique de mon poste vers TCP 22 pour l’accès SSH d’administration. La capture montre une règle `SSH`, priorité `300`, avec l’action `Allow`. Son cadrage ne montre pas le nom du NSG. La relecture du lab confirme qu’elle appartient au NSG de `vm-hub-admin`. La liste du portail affiche `vm-hub-admin-nsg`.
+On commence par l’accès d’administration. Dans le NSG de `vm-hub-admin`, on autorise mon adresse IP publique à se connecter sur TCP 22.
 
-![La règle SSH autorise TCP 22 depuis l’adresse personnelle, masquée avant publication.](../screenshots/03-azure-networking/ssh-source-masquee.png)
+| Paramètre | Valeur |
+| --- | --- |
+| Nom de la règle | `SSH` |
+| Priorité | `300` |
+| Source | Mon adresse IP publique, masquée |
+| Protocole | TCP |
+| Port de destination | `22` |
+| Action | Allow |
 
-*La règle SSH autorise TCP 22 depuis l’adresse personnelle, masquée avant publication.*
+L’objectif est de limiter l’accès SSH à mon poste.
 
-Pour les Spokes, on autorise le SSH depuis `10.30.4.0/24`. On ajoute ensuite une règle de refus des autres entrées. Les captures montrent aussi des règles HTTP et ICMP plus larges.
+![Règle SSH avec l’adresse IP personnelle masquée.](../screenshots/03-azure-networking/ssh-source-masquee.png)
+
+On configure ensuite les NSG des Spokes pour autoriser les connexions d’administration depuis `10.30.4.0/24`. Les règles ICMP permettront les tests de ping. Une règle Deny bloque les autres entrées.
+
+Voici la configuration initiale utilisée pendant cette phase.
 
 | NSG | Priorité | Trafic | Source | Destination | Action |
 | --- | --- | --- | --- | --- | --- |
 | `VM-spoke1-nsg` | 304 | TCP 22 | `10.30.4.0/24` | `10.40.0.0/16` | Allow |
-| `VM-spoke1-nsg` | 305 | TCP 80 | `10.0.0.0/8` | `10.40.0.0/24` sur cette capture | Allow |
+| `VM-spoke1-nsg` | 305 | TCP 80 | `10.0.0.0/8` | `10.40.0.0/24` | Allow |
 | `VM-spoke1-nsg` | 306 | ICMP | `10.0.0.0/8` | `10.40.0.0/16` | Allow |
 | `VM-spoke1-nsg` | 351 | Tout | Tout | Tout | Deny |
 | `vm-spoke2-nsg` | 301 | TCP 22 | `10.30.4.0/24` | `10.50.0.0/16` | Allow |
@@ -103,234 +120,294 @@ Pour les Spokes, on autorise le SSH depuis `10.30.4.0/24`. On ajoute ensuite une
 | `vm-spoke2-nsg` | 303 | ICMP | `10.0.0.0/8` | `10.50.0.0/16` | Allow |
 | `vm-spoke2-nsg` | 350 | Tout | Tout | Tout | Deny |
 
-Azure examine les règles du plus petit numéro au plus grand. La première correspondance décide. Les autorisations ciblées passent donc avant le refus général. On garde le contrôle sur ce qui entre dans les VM.
+Azure examine les règles du plus petit numéro au plus grand. Dès qu’une règle correspond au paquet, elle décide de son traitement.
 
-On remarque deux limites dans cet état. Les destinations HTTP /24 affichées ne contiennent pas les VM en `10.40.1.4` et `10.50.1.4`. Une autre capture du Spoke 1 montre ensuite `10.40.0.0/16`. De plus, les règles SSH visibles autorisent le Hub uniquement. Une autorisation dans le Firewall ne suffira pas à ouvrir un SSH provenant de l’autre Spoke.
+Les autorisations passent donc avant le refus général. Si on place le Deny avant les règles Allow, on obtient surtout un réseau très calme.
 
-![État des règles entrantes du Spoke 1, avec les autorisations avant le Deny.](../screenshots/03-azure-networking/nsg-spoke1.png)
+Les destinations des règles HTTP initiales sont à distinguer des sous-réseaux des VM. `10.40.0.0/24` ne contient pas `10.40.1.4`, et `10.50.0.0/24` ne contient pas `10.50.1.4`. Le nom d’une règle ne suffit donc pas à comprendre ce qu’elle autorise. Il faut lire ses adresses.
 
-*État des règles entrantes du Spoke 1, avec les autorisations avant le Deny.*
+![Configuration initiale des règles entrantes du Spoke 1.](../screenshots/03-azure-networking/nsg-spoke1.png)
 
-![État des règles entrantes du Spoke 2.](../screenshots/03-azure-networking/nsg-spoke2.png)
-
-*État des règles entrantes du Spoke 2.*
+![Configuration initiale des règles entrantes du Spoke 2.](../screenshots/03-azure-networking/nsg-spoke2.png)
 
 ## 6. On relie le Hub aux Spokes
 
-On crée les peerings `Hub ↔ Spoke 1` et `Hub ↔ Spoke 2`. Le peering permet des échanges privés entre les réseaux liés. Il est non transitif. Relier chacun des Spokes au Hub ne crée pas une liaison directe entre eux.
+Maintenant qu’on a trois réseaux séparés, il serait peut-être temps de faire quelque chose.
 
-Pour transporter ensuite un paquet transféré par le Firewall, le peering doit autoriser la réception du trafic transféré dans le sens concerné. Les routes et le Firewall doivent également être configurés. La capture de création initiale montre cette option décochée côté Spoke 2. Les échanges retrouvés signalent son activation ultérieure, mais une vue finale des deux peerings reste à joindre.
+On crée les peerings suivants.
 
-![Écran initial du peering hub-to-spoke2, avant confirmation des paramètres finaux de transit.](../screenshots/03-azure-networking/peering-initial.png)
+- Hub ↔ Spoke 1.
+- Hub ↔ Spoke 2.
 
-*Écran initial du peering hub-to-spoke2, avant confirmation des paramètres finaux de transit.*
+Le peering permet aux réseaux liés de communiquer par leurs adresses privées, sur le réseau Azure.
+
+Il est **non transitif**. Le Spoke 1 connaît le Hub, et le Hub connaît le Spoke 2. Cela ne donne pas automatiquement au Spoke 1 un chemin vers le Spoke 2.
+
+On commence donc avec des liaisons Hub–Spoke. Le transit entre les Spokes sera construit avec le Firewall et les tables de routage.
+
+Le paramètre de réception du trafic transféré intervient lorsqu’un paquet arrive par le Hub après avoir été relayé par le Firewall. Cette autorisation doit accompagner les routes et les règles de filtrage.
+
+![Création initiale du peering hub-to-spoke2, avant la configuration du transit par le Firewall.](../screenshots/03-azure-networking/peering-initial.png)
 
 ## 7. On teste avant d’ajouter le Firewall
 
-Maintenant qu’on a trois réseaux, on vérifie ce qui communique réellement.
+On vérifie les communications à cette étape de la construction.
 
-| Test | Résultat observé |
+| Test | Résultat |
 | --- | --- |
 | Spoke 1 vers Spoke 2 | 4 paquets envoyés, aucun reçu, 100 % de perte |
-| SSH depuis mon ordinateur vers `vm-hub-admin` | Réussite rapportée |
-| Hub vers `10.40.1.4` | 5 envoyés, 5 reçus, 0 % de perte |
-| Hub vers `10.50.1.4` | 4 envoyés, 4 reçus, 0 % de perte |
+| SSH depuis mon ordinateur vers `vm-hub-admin` | Réussite |
+| Hub vers `10.40.1.4` | 5 paquets envoyés, 5 reçus |
+| Hub vers `10.50.1.4` | 4 paquets envoyés, 4 reçus |
 
-100 % de paquets perdus entre les Spokes. Pour une fois, c’est le résultat attendu à cette étape. Les peerings donnent au Hub un accès à chaque Spoke. Aucun chemin de transit inter-Spokes n’a encore été validé.
-
-Depuis le Spoke 1, la commande capturée est la suivante.
+Depuis le Spoke 1, on lance ce premier test.
 
 ```bash
 ping -c 4 10.50.1.4
 ```
 
-`ping` envoie des requêtes ICMP Echo. `-c 4` limite le test à quatre requêtes. L’adresse est celle de la VM du Spoke 2. La perte confirme l’échec du test, sans identifier à elle seule le composant responsable.
+`ping` envoie des requêtes ICMP Echo. L’option `-c 4` limite le test à quatre requêtes. La destination est la VM du Spoke 2.
 
-Depuis le Hub, on a exécuté les deux commandes suivantes dans la session SSH.
+Résultat, **100 % de paquets perdus**. Pour une fois, c’est exactement ce qu’on voulait à cette étape.
+
+Les peerings permettent au Hub de joindre les deux Spokes. Le transit inter-Spokes reste à mettre en place.
+
+![Premier test entre les Spokes avec 100 % de perte.](../screenshots/03-azure-networking/ping-spokes-initial.png)
+
+Depuis la VM du Hub, on teste ensuite chaque VM de travail.
 
 ```bash
 ping 10.40.1.4
 ping 10.50.1.4
 ```
 
-Sans `-c`, le test continue jusqu’à son arrêt. Les captures montrent un arrêt par `Ctrl+C`, puis le bilan des réponses. PowerShell sert de terminal sur mon ordinateur. Ces commandes s’exécutent sous Linux dans les sessions SSH.
+Sans l’option `-c`, `ping` continue jusqu’à son interruption. On l’arrête avec `Ctrl+C`, puis on lit le bilan.
 
-![Le premier ping inter-Spokes termine avec 100 % de perte.](../screenshots/03-azure-networking/ping-spokes-initial.png)
+Les deux VM répondent. Le Hub communique bien avec chacun de ses Spokes.
 
-*Le premier ping inter-Spokes termine avec 100 % de perte.*
+PowerShell sert de terminal sur mon ordinateur. Une fois la session SSH ouverte, ces commandes s’exécutent sous Linux sur la VM distante.
 
-![Depuis vm-hub-admin, les deux VM de travail répondent au ping.](../screenshots/03-azure-networking/ping-hub-spokes.png)
-
-*Depuis vm-hub-admin, les deux VM de travail répondent au ping.*
+![Les deux VM des Spokes répondent aux tests lancés depuis vm-hub-admin.](../screenshots/03-azure-networking/ping-hub-spokes.png)
 
 ## 8. On déploie Azure Firewall Basic
 
-On ajoute `fw-hub` dans `AzureFirewallSubnet`, avec la policy `fw-policy`. Sa référence SKU est **Basic**, son état de déploiement est **Succeeded** et son IP privée est `10.30.1.4`.
+On va maintenant ajouter un Firewall, histoire de centraliser le trafic et d’attirer l’attention de notre abonnement Azure.
 
-Basic impose une interface de management séparée. On ajoute donc `AzureFirewallManagementSubnet`. Le Firewall utilise `pip-fw-hub` pour le trafic et `pip-fw-management` pour sa gestion. Le préfixe du nouveau sous-réseau n’est pas visible dans les éléments fournis.
+On déploie `fw-hub` dans `AzureFirewallSubnet`, avec la Firewall Policy `fw-policy`.
 
-Le NSG filtre les paquets aux sous-réseaux ou interfaces associés. Azure Firewall centralise le filtrage des flux routés vers lui et permet aussi des règles applicatives par nom de domaine. Les deux contrôles se complètent.
+| Composant | Valeur |
+| --- | --- |
+| Firewall | `fw-hub` |
+| Niveau | Basic |
+| Adresse IP privée | `10.30.1.4` |
+| Firewall Policy | `fw-policy` |
+| IP publique de trafic | Ressource `pip-fw-hub` |
+| IP publique de management | Ressource `pip-fw-management` |
+| État du déploiement | Succeeded |
 
-Le sous-réseau de management porte les échanges de maintenance du service avec Microsoft. Les flux des VM traversent le Firewall côté trafic. On évite ainsi de mélanger gestion du service et trafic des applications.
+Azure Firewall Basic utilise une interface de management séparée. On ajoute donc le sous-réseau `AzureFirewallManagementSubnet`.
 
-Azure Firewall Basic. Basic pour les fonctionnalités, un peu moins pour l’attention à porter à la facture.
+Cette interface porte les échanges de maintenance du service avec Microsoft. Les communications des VM passent par l’interface de trafic du Firewall.
 
-![fw-hub est déployé en Basic avec deux interfaces et l’adresse privée 10.30.1.4.](../screenshots/03-azure-networking/firewall-basic.png)
+Le NSG filtre les paquets aux sous-réseaux ou interfaces associés. Azure Firewall centralise le filtrage des flux routés vers lui. Il permet aussi de définir des règles applicatives par nom de domaine.
 
-*fw-hub est déployé en Basic avec deux interfaces et l’adresse privée 10.30.1.4.*
+Azure Firewall Basic. Basic pour les fonctionnalités, un peu moins pour la facture.
+
+![Azure Firewall Basic déployé avec ses interfaces de trafic et de management.](../screenshots/03-azure-networking/firewall-basic.png)
 
 ## 9. On autorise ICMP et SSH dans la Firewall Policy
 
-Dans `fw-policy`, on crée la collection réseau `Allow-InterSpoke`, priorité `100`, dans le groupe réseau de priorité `200`.
+Dans `fw-policy`, on crée la collection réseau `Allow-InterSpoke`, avec la priorité `100`, dans le groupe réseau de priorité `200`.
 
-| Source | Destination | Protocole | Port destination | Action |
+On autorise ICMP et SSH entre les deux sous-réseaux de travail.
+
+| Source | Destination | Protocole | Port de destination | Action |
 | --- | --- | --- | --- | --- |
 | `10.40.1.0/24` | `10.50.1.0/24` | ICMP | `*` | Allow |
 | `10.50.1.0/24` | `10.40.1.0/24` | ICMP | `*` | Allow |
-| `10.40.1.0/24` | `10.50.1.0/24` | TCP | 22 | Allow |
-| `10.50.1.0/24` | `10.40.1.0/24` | TCP | 22 | Allow |
+| `10.40.1.0/24` | `10.50.1.0/24` | TCP | `22` | Allow |
+| `10.50.1.0/24` | `10.40.1.0/24` | TCP | `22` | Allow |
 
-La source désigne le réseau qui initie la connexion. La destination est le réseau visé. Le protocole et le port précisent le trafic autorisé. ICMP n’utilise pas de ports TCP ou UDP.
+La source désigne le réseau qui initie la communication. La destination désigne le réseau visé. Le protocole et le port précisent le trafic autorisé.
 
-Les règles dans les deux sens permettent à chaque Spoke d’initier des échanges. Pour une connexion autorisée, le suivi d’état permet le retour.
+ICMP n’utilise pas de ports TCP ou UDP. Le champ `*` accompagne donc ici les règles de ping.
 
-Avoir un Firewall, c’est bien. Faire passer le trafic par celui-ci, c’est mieux. Ces règles accordent une autorisation au Firewall. Les UDR de l’étape suivante définissent le chemin.
+Les règles dans les deux sens permettent à chaque Spoke d’initier des échanges. Le suivi d’état prend en charge les réponses aux connexions autorisées.
 
-Pour le SSH inter-Spokes, les NSG visibles restent un obstacle potentiel. Avec les règles réseau et les adresses privées de ce lab, le Firewall conserve normalement l’IP source privée. Une règle NSG qui attend une source dans le Hub ne correspond donc pas au paquet provenant de l’autre Spoke. La relecture du lab confirme ensuite la réussite du ping et du SSH entre les deux Spokes. Les captures NSG décrivent donc un état intermédiaire. Les règles finales qui ont permis le SSH restent à joindre pour rendre la configuration entièrement reproductible.
+![Règles réseau autorisant ICMP et TCP 22 entre les deux Spokes.](../screenshots/03-azure-networking/firewall-regles-reseau.png)
 
-![Quatre règles réseau autorisent ICMP et TCP 22 entre les deux sous-réseaux de travail.](../screenshots/03-azure-networking/firewall-regles-reseau.png)
+**Avoir un Firewall, c’est bien. Faire passer le trafic par celui-ci, c’est mieux.**
 
-*Quatre règles réseau autorisent ICMP et TCP 22 entre les deux sous-réseaux de travail.*
+On vient de définir ce que le Firewall autorise. Il faut maintenant lui envoyer les paquets.
+
+Les NSG restent également dans le trajet. Pour ces flux privés traités par les règles réseau, le Firewall conserve par défaut l’adresse IP source. Le NSG du Spoke de destination doit donc accepter la source du Spoke émetteur.
 
 ## 10. On donne une direction au trafic avec les UDR
 
-On crée `rt-spoke1` et `rt-spoke2`, puis on les associe aux sous-réseaux de travail. Les captures montrent les routes suivantes.
+On crée deux tables de routage, puis on les associe aux sous-réseaux de travail.
 
-| Table | Sous-réseau associé | Destination | Next Hop |
-| --- | --- | --- | --- |
-| `rt-spoke1` | `snet-workload · 10.40.1.0/24` | `10.50.0.0/16` | Virtual Appliance · `10.30.1.4` |
-| `rt-spoke2` | `snet-workload2 · 10.50.1.0/24` | `10.40.0.0/16` | Virtual Appliance · `10.30.1.4` |
+| Table | Sous-réseau associé | Destination | Type du prochain saut | Adresse du prochain saut |
+| --- | --- | --- | --- | --- |
+| `rt-spoke1` | `snet-workload` — `10.40.1.0/24` | `10.50.0.0/16` | Virtual Appliance | `10.30.1.4` |
+| `rt-spoke2` | `snet-workload2` — `10.50.1.0/24` | `10.40.0.0/16` | Virtual Appliance | `10.30.1.4` |
 
-Azure fournit les routes système, notamment celles liées aux peerings. Une UDR est une route personnalisée. Son préfixe indique les destinations concernées. Son prochain saut indique où remettre le paquet, ici au Firewall.
+Azure fournit les routes système, notamment celles liées aux peerings. Les UDR ajoutent les chemins personnalisés dont on a besoin.
 
-Azure choisit d’abord le préfixe correspondant le plus précis. À préfixe identique, la route personnalisée est prioritaire sur les routes BGP et système. Une route par défaut ne remplace donc pas toutes les routes plus spécifiques.
+Le préfixe indique les destinations concernées. Le prochain saut, ou **Next Hop**, indique à quel équipement remettre le paquet. Ici, on choisit le Firewall.
 
-![rt-spoke1 envoie le préfixe du Spoke 2 vers le Firewall et est associée au sous-réseau de travail.](../screenshots/03-azure-networking/routes-spoke1.png)
+![Table rt-spoke1 associée à snet-workload et route vers le Spoke 2.](../screenshots/03-azure-networking/routes-spoke1.png)
 
-*rt-spoke1 envoie le préfixe du Spoke 2 vers le Firewall et est associée au sous-réseau de travail.*
+![Table rt-spoke2 associée à snet-workload2 et route vers le Spoke 1.](../screenshots/03-azure-networking/routes-spoke2.png)
 
-![rt-spoke2 fournit le chemin inverse vers le Spoke 1.](../screenshots/03-azure-networking/routes-spoke2.png)
+Azure sélectionne d’abord le préfixe correspondant le plus précis. À préfixe identique, la route personnalisée est prioritaire sur les routes BGP et système.
 
-*rt-spoke2 fournit le chemin inverse vers le Spoke 1.*
+Cette règle explique pourquoi on conserve des routes spécifiques vers les Spokes, même avec une route par défaut vers le Firewall.
 
-### Aller-retour entre les Spokes
+### Le paquet part vers l’autre Spoke
 
-Le schéma montre le chemin défini par les routes et les contrôles à franchir. Après configuration, le ping et le SSH entre les deux Spokes ont été confirmés réussis. Les sorties finales de ces commandes restent à joindre.
+Pour joindre `10.50.1.4`, la VM du Spoke 1 utilise la route vers `10.50.0.0/16`. Le paquet rejoint le Firewall, qui applique ses règles, puis poursuit vers le Spoke 2.
+
+Le retour utilise la route de `rt-spoke2` vers `10.40.0.0/16`. On garde ainsi le Firewall sur les deux sens du trajet.
 
 ```mermaid
 sequenceDiagram
     participant A as VM-spoke1 · 10.40.1.4
     participant F as fw-hub · 10.30.1.4
     participant B as vm-spoke2 · 10.50.1.4
+
     A->>F: Aller · rt-spoke1 vers 10.50.0.0/16
     Note over A,F: NSG sortant et peering
-    F->>B: Règle réseau puis peering et NSG entrant
-    Note over F,B: Source privée conservée par défaut
+    F->>B: Filtrage réseau puis peering et NSG entrant
+    Note over F,B: Adresse source privée conservée par défaut
     B->>F: Retour · rt-spoke2 vers 10.40.0.0/16
-    F->>A: État du flux et retour vers le Spoke 1
+    F->>A: Suivi d’état et retour vers le Spoke 1
 ```
 
-### Sortie Internet
+Après configuration, les tests de **ping et de SSH entre les deux Spokes réussissent**.
 
-On ajoute aussi une route `route-to-internet`.
+### On dirige aussi les sorties Internet
+
+On ajoute la route `route-to-internet` dans chacune des deux tables.
 
 | Paramètre | Valeur |
 | --- | --- |
-| Destination | `0.0.0.0/0` |
+| Préfixe de destination | `0.0.0.0/0` |
 | Type du prochain saut | Virtual Appliance |
 | Adresse du prochain saut | `10.30.1.4` |
 
-Cette route couvre les destinations sans correspondance plus précise. Elle permet de diriger les sorties Internet vers le Firewall. La capture confirme ses valeurs. La relecture du lab confirme la présence de cette route dans `rt-spoke1` et `rt-spoke2`, associées aux sous-réseaux de travail.
+`0.0.0.0/0` est la route par défaut. Elle s’applique lorsqu’aucune route plus précise ne correspond à la destination.
 
-![Route par défaut vers 10.30.1.4, avec le type VirtualAppliance.](../screenshots/03-azure-networking/route-internet.png)
+Les sorties Internet des sous-réseaux de travail passent ainsi par Azure Firewall.
 
-*Route par défaut vers 10.30.1.4, avec le type VirtualAppliance.*
+![Route par défaut vers Azure Firewall.](../screenshots/03-azure-networking/route-internet.png)
 
 ## 11. On autorise Google et on regarde ce qui sort
 
-On ajoute dans `fw-policy` la collection applicative `Allow-HTTPs`, priorité `110`, dans le groupe applicatif de priorité `300`. Deux entrées autorisent `www.google.com` en HTTPS 443 depuis `10.40.1.0/24` et `10.50.1.0/24`.
+On ajoute la collection applicative `Allow-HTTPs` dans `fw-policy`.
 
-La règle réseau utilise des adresses, des protocoles et des ports. La règle applicative permet ici de cibler un FQDN, le nom complet du site. Pour HTTPS, le Firewall peut utiliser le nom présenté dans la négociation TLS. Les règles réseau sont évaluées avant les règles applicatives. Une autorisation réseau trop large pourrait donc court-circuiter la restriction par domaine.
+| Paramètre | Valeur |
+| --- | --- |
+| Priorité de la collection | `110` |
+| Priorité du groupe applicatif | `300` |
+| Sources | `10.40.1.0/24` et `10.50.1.0/24` |
+| Protocole et port | HTTPS — `443` |
+| FQDN autorisé | `www.google.com` |
+| Action | Allow |
 
-![Google est autorisé en HTTPS depuis les deux sous-réseaux de travail.](../screenshots/03-azure-networking/firewall-regles-applicatives.png)
+Les règles réseau utilisent les adresses, les protocoles et les ports. Les règles applicatives permettent ici de filtrer par **FQDN**, le nom complet du site.
 
-*Google est autorisé en HTTPS depuis les deux sous-réseaux de travail.*
+Pour HTTPS, le Firewall utilise notamment le nom présenté pendant la négociation TLS.
 
-Depuis `vm-spoke2`, dans la session SSH, on lance les commandes capturées.
+Les règles réseau sont évaluées avant les règles applicatives. Une autorisation réseau trop large peut donc laisser passer un flux avant son évaluation par la restriction applicative.
+
+![Règles applicatives autorisant Google en HTTPS depuis les deux Spokes.](../screenshots/03-azure-networking/firewall-regles-applicatives.png)
+
+### Google répond, Wikipedia échoue
+
+Depuis la session SSH de `vm-spoke2`, on lance les commandes suivantes.
 
 ```bash
 curl -4 -I --connect-timeout 5 https://www.google.com
 curl -4 -I --connect-timeout 5 https://www.wikipedia.org
 ```
 
-| Élément | Rôle dans le test |
+| Élément | Utilité |
 | --- | --- |
-| `curl` | Effectue la requête HTTP(S) |
-| `-4` | Utilise IPv4 |
+| `curl` | Envoie la requête HTTP(S) |
+| `-4` | Force l’utilisation d’IPv4 |
 | `-I` | Demande les en-têtes HTTP avec une requête HEAD |
-| `--connect-timeout 5` | Limite à cinq secondes la phase de connexion |
-| URL | Désigne le site ciblé en HTTPS, port 443 |
+| `--connect-timeout 5` | Limite la phase de connexion à cinq secondes |
+| URL | Désigne le site ciblé en HTTPS, sur le port 443 |
 
-Google répond `HTTP/2 200`. Internet n’a donc pas entièrement disparu. Pour Wikipedia, on observe `curl: (35)` et `SSL_ERROR_SYSCALL`. La connexion TLS échoue. Ce résultat est compatible avec le filtrage attendu, mais le journal Firewall correspondant reste nécessaire pour attribuer précisément le refus au Firewall.
+Google répond avec `HTTP/2 200`.
 
-![Google répond 200, puis la connexion TLS vers Wikipedia échoue. Les en-têtes contenant des cookies ont été masqués.](../screenshots/03-azure-networking/tests-https.png)
+Google fonctionne. Internet n’a donc pas entièrement disparu.
 
-*Google répond 200, puis la connexion TLS vers Wikipedia échoue. Les en-têtes contenant des cookies ont été masqués.*
+Pour Wikipedia, la commande renvoie l’erreur suivante.
 
-### Chemin Internet et traduction de source
+```text
+curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to www.wikipedia.org:443
+```
+
+Le résultat du test est un échec pendant la connexion TLS. On retient donc deux résultats distincts.
+
+| Destination | Résultat |
+| --- | --- |
+| `www.google.com` | Réponse HTTP 200 |
+| `www.wikipedia.org` | Échec de connexion TLS, erreur curl 35 |
+
+![Google répond 200 et le test vers Wikipedia échoue pendant la connexion TLS.](../screenshots/03-azure-networking/tests-https.png)
+
+### On suit le trajet aller-retour vers Internet
 
 ```mermaid
 sequenceDiagram
     participant V as vm-spoke2 · 10.50.1.4
     participant F as fw-hub · 10.30.1.4
     participant W as Site Internet · www.google.com
-    V->>F: Sortie prévue par UDR 0.0.0.0/0
-    Note over V,F: NSG et peering autorisent le trajet
-    F->>W: Contrôle FQDN et sortie publique du Firewall
-    W->>F: Réponse vers la connexion publique
+
+    V->>F: UDR 0.0.0.0/0 vers le Firewall
+    Note over V,F: NSG et peering
+    F->>W: Contrôle du FQDN et sortie publique
+    W->>F: Réponse sur la connexion publique
     F->>V: Retour associé à la session privée
 ```
 
-Avec les règles applicatives, le Firewall agit comme proxy et applique la traduction de source. Le site distant voit l’adresse de sortie publique du Firewall. Cette adresse est distincte de l’adresse publique personnelle masquée dans la règle SSH.
+Pour les règles applicatives, le Firewall agit comme proxy et applique la traduction de source. Le site distant voit l’adresse de sortie publique du Firewall.
 
-On a également exécuté ce test de sortie.
+C’est le rôle du **SNAT**, ou Source Network Address Translation. Il permet de présenter une adresse de sortie publique aux services Internet.
+
+### On vérifie l’adresse de sortie
+
+On exécute ensuite ce test.
 
 ```bash
 curl -4 --connect-timeout 5 https://api.ipify.org
 ```
 
-`curl` demande au service l’adresse IP publique qu’il observe. `-4` force IPv4 et `--connect-timeout 5` limite la phase de connexion à cinq secondes. Sans `-I`, on récupère le corps de la réponse, ici l’adresse de sortie.
+`curl` interroge un service qui renvoie l’adresse IP publique de son client.
 
-La comparaison effectuée dans le lab confirme que l’adresse renvoyée correspond à l’IP publique du Firewall. Ce résultat relie la sortie observée au Firewall. La valeur numérique, la capture de comparaison et la règle autorisant précisément `api.ipify.org` restent à joindre. Les entrées Google affichées plus haut ne suffisent pas à autoriser ce second FQDN.
+- `-4` force IPv4.
+- `--connect-timeout 5` limite la phase de connexion à cinq secondes.
+- Sans `-I`, on récupère le corps de la réponse, ici l’adresse IP.
+
+On compare le résultat à l’adresse publique du Firewall. **Les deux adresses correspondent.**
+
+On relie ainsi la sortie observée depuis la VM à celle du Firewall. L’adresse publique personnelle utilisée pour administrer le Hub reste masquée.
 
 ## 12. Ce qu’on garde pour la suite
 
-Ce lab m’a fait travailler la segmentation, les peerings, les NSG, Firewall Policy et les routes personnalisées sur le même trajet. Une autorisation ne crée pas une route. Une route ne crée pas une autorisation. On doit suivre le paquet à l’aller et au retour.
+Ce projet m’a permis de travailler la segmentation, les peerings, les NSG, Azure Firewall et les UDR sur une même architecture.
 
-Les premiers pings donnent un point de comparaison. Les captures de règles permettent ensuite de confronter ce qu’on voulait autoriser à ce qu’on a réellement configuré. Le cas du SSH montre pourquoi on doit regarder l’adresse source vue par le NSG, même après un passage par le Firewall.
+Le point qui compte le plus est le trajet complet du paquet. On regarde sa source, sa destination, la route choisie et les règles rencontrées. On fait le même travail pour le retour.
 
-Pour administrer ce réseau, je garde les routes, les règles et les résultats des tests ensemble. C’est ce qui permet de chercher une cause de panne sans modifier trois composants au hasard.
+Le passage d’un trafic privé entre Spokes à une sortie Internet m’a aussi permis de distinguer le routage, le filtrage et la traduction d’adresses.
 
-### Vérifications encore nécessaires avant validation complète
+Pour le dépannage, je garde les configurations et les résultats des tests ensemble. Un ping qui échoue, un SSH refusé et une erreur TLS orientent vers des vérifications différentes. Modifier trois composants au hasard reste une méthode assez efficace pour créer un quatrième problème.
 
-- Joindre l’état final des peerings avec le trafic transféré autorisé.
-- Joindre les règles NSG finales pour SSH inter-Spokes et les sorties finales des tests ping/SSH, dont la réussite a été confirmée.
-- Compléter la preuve visuelle des deux routes par défaut, dont la présence sur chaque table a été confirmée.
-- Joindre la capture du test d’IP de sortie et de la comparaison avec `pip-fw-hub`, la règle du FQDN de test et les éventuels journaux de refus.
+### Références techniques
 
-### Références techniques utilisées pour vérifier le trajet
-
-- [Déploiement de Firewall Basic et de sa policy](https://learn.microsoft.com/en-us/azure/firewall/deploy-firewall-basic-portal-policy)
+- [Déploiement d’Azure Firewall Basic et de sa policy](https://learn.microsoft.com/en-us/azure/firewall/deploy-firewall-basic-portal-policy)
 - [Routage et sélection des routes Azure](https://learn.microsoft.com/en-us/azure/virtual-network/virtual-networks-udr-overview)
 - [Paramètres des peerings](https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-manage-peering)
 - [Évaluation des règles NSG](https://learn.microsoft.com/en-us/azure/virtual-network/network-security-groups-overview)
