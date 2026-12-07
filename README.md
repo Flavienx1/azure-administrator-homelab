@@ -6,6 +6,8 @@ J’ai commencé par le support IT N1/N2, puis j’ai obtenu la certification Mi
 
 J’ai commencé par [Microsoft Entra ID](01-Microsoft-Entra-ID/README.md). J’y ai terminé les exercices pratiques sur les comptes, les groupes et l’authentification. J’ai aussi suivi une connexion refusée jusqu’à sa cause : un compte désactivé. J’ai ensuite testé les droits, les verrous et Azure Policy dans le [module de gouvernance Azure et RBAC](02-Azure-Governance-RBAC/README.md).
 
+J’ai ensuite construit une [architecture réseau Hub-and-Spoke](03-Azure-Networking/README.md) avec Azure Firewall Basic. J’ai testé la connectivité privée, le routage entre les Spokes et le filtrage des sorties HTTPS.
+
 J’ai mis en pause mon [lab Active Directory local](00-On-Premises-Active-Directory/README.md). Je reprendrai SRV01 dans le [module 08 — Identité hybride](08-Hybrid-Identity/README.md) pour travailler sur l’intégration entre AD DS et Microsoft Entra ID.
 
 ## Avancement des modules
@@ -15,7 +17,7 @@ J’ai mis en pause mon [lab Active Directory local](00-On-Premises-Active-Direc
 | [Active Directory local](00-On-Premises-Active-Directory/README.md) | En attente | Reprendre la validation du lab local au module 08. |
 | [Microsoft Entra ID](01-Microsoft-Entra-ID/README.md) | Exercices pratiques terminés | Gérer les identités, les accès et l’authentification dans un tenant cloud. |
 | [Gouvernance Azure et RBAC](02-Azure-Governance-RBAC/README.md) | Tests pratiques documentés | Tester RBAC, les verrous, Audit/Deny, une exemption et la correction des balises. |
-| [Réseau Azure](03-Azure-Networking/README.md) | Prévu | Mettre en place une connectivité privée et diagnostiquer les flux réseau. |
+| [Réseau Azure · Hub-and-Spoke](03-Azure-Networking/README.md) | Tests pratiques documentés | Relier et filtrer les Spokes avec les NSG, les peerings, Azure Firewall et les UDR. |
 | [Calcul Azure](04-Azure-Compute/README.md) | Prévu | Déployer et exploiter des VM en documentant les choix de disponibilité. |
 | [Stockage Azure](05-Azure-Storage/README.md) | Prévu | Gérer les accès, la redondance et le cycle de vie des données. |
 | [Supervision et sécurité](06-Monitoring-Security/README.md) | Prévu | Collecter la télémétrie, analyser les événements et examiner les recommandations de sécurité. |
@@ -33,6 +35,7 @@ Dans mes essais sur le contrôleur de domaine, j’ai distingué la connectivit�
 | 2026-11-12 | J’ai structuré le portfolio, documenté le lab local et le diagnostic DNS, puis commencé Microsoft Entra ID. |
 | 2026-11-12 | J’ai donné la priorité aux modules Azure 01 à 07 et mis le lab local de côté jusqu’au module 08. |
 | 2026-11-18 | J’ai terminé les exercices Entra ID et documenté mes résultats avec les captures du lab. J’ai choisi la gouvernance Azure et le RBAC comme prochaine étape. |
+| 2026-12-07 | J’ai documenté l’architecture Hub-and-Spoke, les tests inter-Spokes et le filtrage HTTPS via Azure Firewall. |
 
 ## Ressources du projet
 
